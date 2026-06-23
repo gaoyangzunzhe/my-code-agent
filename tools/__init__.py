@@ -1,0 +1,42 @@
+from tools.command_tools import run_command_tool
+from tools.frontend_tools import review_frontend_tool
+from tools.file_tools import (
+    edit_file_tool,
+    read_file_tool,
+    search_paths_tool,
+    write_file_tool,
+)
+from tools.skill_tools import load_skill_tool
+from tools.subagent_tools import spawn_subagent_tool
+from tools.task_tools import (
+    claim_task_tool,
+    complete_task_tool,
+    create_task_tool,
+    delete_task_tool,
+    get_task_tool,
+    list_tasks_tool,
+)
+from tools.todo_tools import todo_write_tool
+from tools.workspace_tools import get_working_directory_tool, set_working_directory_tool
+
+
+def get_registered_tools() -> list:
+    return [
+        run_command_tool,
+        review_frontend_tool,
+        read_file_tool,
+        edit_file_tool,
+        write_file_tool,
+        search_paths_tool,
+        load_skill_tool,
+        spawn_subagent_tool,
+        todo_write_tool,
+        set_working_directory_tool,
+        get_working_directory_tool,
+        create_task_tool,
+        list_tasks_tool,
+        get_task_tool,
+        claim_task_tool,
+        complete_task_tool,
+        delete_task_tool,
+    ]

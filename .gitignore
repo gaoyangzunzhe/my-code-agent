@@ -1,0 +1,38 @@
+# Python 缓存
+__pycache__/
+*.py[cod]
+*$py.class
+
+# 虚拟环境
+.venv/
+venv/
+env/
+
+# 环境变量与本地配置
+.env
+.env.*
+
+# 构建与打包产物
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# IDE / 编辑器
+.vscode/
+.idea/
+.agents/
+
+# 操作系统生成文件
+.DS_Store
+Thumbs.db
+
+# 运行期 / 生成数据
+database/*.db
+tool_output/
+tool_result/
+memory/
+
+# 本地实验文件
+nul
