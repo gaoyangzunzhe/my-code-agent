@@ -17,9 +17,10 @@ from context_compact import (
 )
 from hooks import run_before_exit_hooks, run_before_llm_hooks
 from tools import get_registered_tools
+from utils.agent_init import initialize_agent_runtime
 from utils.agent_launch import apply_launch_config, build_launch_config, parse_launch_args
 from utils.agent_runtime import execute_tool_call
-from utils.agent_init import initialize_agent_runtime
+from utils.cecurity import reset_dangerous_command_retry_state
 from utils.cli_input import prompt_input
 from utils.cli_style import print_color_prefix
 from utils.llm import load_llm
@@ -29,11 +30,14 @@ from utils.message_utils import (
     normalize_messages,
     serialize_message,
 )
+from utils.stream import stream_llm_response
 
 MAX_AGENT_STEPS = 100
 
 
 def agent_loop(payload: dict[str, Any]) -> dict[str, Any]:
+    reset_dangerous_command_retry_state()
+
     payload = apply_context_compact(payload, "snip_compact", snip_compact)
     payload = apply_context_compact(payload, "micro_compact", micro_compact)
     payload = apply_context_compact(
@@ -63,16 +67,18 @@ def agent_loop(payload: dict[str, Any]) -> dict[str, Any]:
         if notification_message is not None:
             messages.append(notification_message)
 
-        response = bound_llm.invoke(messages)
+        response = stream_llm_response(bound_llm, messages)
         messages.append(response)
 
         if not response.tool_calls:
-            return {
+            result = {
                 "ok": True,
                 "reply": extract_text_content(response.content),
                 "steps": step,
                 "messages": [serialize_message(message) for message in messages],
             }
+            run_before_exit_hooks(result["messages"])
+            return result
 
         for tool_call in response.tool_calls:
             if should_run_in_background(tool_call):
@@ -88,12 +94,14 @@ def agent_loop(payload: dict[str, Any]) -> dict[str, Any]:
         if notification_message is not None:
             messages.append(notification_message)
 
-    return {
+    result = {
         "ok": False,
         "error": "max_agent_steps_exceeded",
         "steps": MAX_AGENT_STEPS,
         "messages": [serialize_message(message) for message in messages],
     }
+    run_before_exit_hooks(result["messages"])
+    return result
 
 
 def main() -> None:
@@ -102,24 +110,26 @@ def main() -> None:
     initialize_agent_runtime(launch_config)
     messages: list[dict[str, str]] = []
     print_color_prefix(
-        "agent> ", "cyan", "输入你的要求，回车发送，输入 exit 或 空行 结束。"
+        "agent> ",
+        "cyan",
+        "输入你的要求。单行可直接回车发送，多行可粘贴后按 Ctrl+J 发送，输入 exit 或空行结束。",
     )
 
     while True:
-        user_input = prompt_input("user> ", "cyan").strip()
-        if not user_input:
-            run_before_exit_hooks(messages)
+        raw_user_input = prompt_input("user> ", "cyan")
+        normalized_user_input = raw_user_input.strip()
+        if not normalized_user_input:
             break
-        if user_input.lower() in {"exit", "quit"}:
-            run_before_exit_hooks(messages)
+        if normalized_user_input.lower() in {"exit", "quit"}:
             break
 
+        user_input = raw_user_input.rstrip("\r\n")
         messages.append({"role": "user", "content": user_input})
-        payload: dict[str, Any] = apply_launch_config({"messages": messages}, launch_config)
+        payload: dict[str, Any] = apply_launch_config(
+            {"messages": messages}, launch_config
+        )
 
         result = agent_loop(payload)
-        reply = result.get("reply", "")
-        print(f"assistant> {reply}")
         messages = result.get("messages", messages)
 
 

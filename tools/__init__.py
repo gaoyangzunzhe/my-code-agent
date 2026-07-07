@@ -6,6 +6,7 @@ from tools.file_tools import (
     search_paths_tool,
     write_file_tool,
 )
+from tools.memory_tools import load_memory_tool, write_memory_tool
 from tools.skill_tools import load_skill_tool
 from tools.subagent_tools import spawn_subagent_tool
 from tools.task_tools import (
@@ -28,6 +29,8 @@ def get_registered_tools() -> list:
         edit_file_tool,
         write_file_tool,
         search_paths_tool,
+        load_memory_tool,
+        write_memory_tool,
         load_skill_tool,
         spawn_subagent_tool,
         todo_write_tool,

@@ -29,6 +29,7 @@ dist/
 Thumbs.db
 
 # 运行期 / 生成数据
+.memory/
 database/*.db
 tool_output/
 tool_result/

@@ -1,0 +1,32 @@
+from __future__ import annotations
+
+import json
+
+from langchain_core.tools import tool
+
+from memory import query_memory_entries, write_memory
+from schema.memory_schema import LoadMemoryInputSchema, WriteMemoryInputSchema
+
+
+@tool(args_schema=LoadMemoryInputSchema)
+def load_memory_tool(
+    memory_name: str | None = None,
+    scope: str = "auto",
+    memory_type: str = "all",
+) -> str:
+    """按名称加载完整记忆，或按 scope/type 列出记忆摘要。"""
+    result = query_memory_entries(memory_name, scope, memory_type)
+    return json.dumps(result, ensure_ascii=False)
+
+
+@tool(args_schema=WriteMemoryInputSchema)
+def write_memory_tool(
+    name: str,
+    type: str,
+    description: str,
+    body: str,
+    scope: str,
+) -> str:
+    """显式写入一条记忆，内部会自动去重和合并。"""
+    result = write_memory(name, type, description, body, scope)  # type: ignore[arg-type]
+    return json.dumps(result, ensure_ascii=False)

@@ -12,6 +12,7 @@ dependencies = [
     "langchain-core",
     "langchain-openai",
     "pydantic>=2,<3",
+    "prompt-toolkit>=3,<4",
     "python-dotenv",
 ]
 
@@ -26,6 +27,7 @@ include = [
     "background_task*",
     "context_compact*",
     "hooks*",
+    "memory*",
     "schema*",
     "subagent*",
     "task*",

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import platform
 from typing import Any
 
 from langchain_core.messages import (
@@ -10,6 +12,7 @@ from langchain_core.messages import (
     ToolMessage,
 )
 
+from memory import build_memory_prompt_section
 from utils.cecurity import get_working_directory, get_workspace_root
 from utils.skills import list_skill
 
@@ -26,6 +29,20 @@ BASE_SYSTEM_PROMPT = (
 )
 
 
+def _build_runtime_environment_section() -> list[str]:
+    platform_name = platform.system() or os.name
+    shell_hint = "PowerShell/cmd" if os.name == "nt" else "bash/zsh"
+    python_entry = ".venv\\Scripts\\python.exe" if os.name == "nt" else ".venv/bin/python"
+
+    return [
+        "运行环境:",
+        f"- 当前平台: {platform_name}",
+        f"- 当前 shell 风格: {shell_hint}",
+        f"- 当前 Python 入口偏好: {python_entry}",
+        "- 不要写死操作系统；命令、路径分隔符、虚拟环境结构都要跟着当前平台判断。",
+    ]
+
+
 def build_system() -> str:
     workspace_root = get_workspace_root()
     working_directory = get_working_directory()
@@ -36,6 +53,7 @@ def build_system() -> str:
         "",
         f"当前工作区根目录: {workspace_root}",
         f"当前默认工作目录: {working_directory}",
+        *_build_runtime_environment_section(),
         "所有相对路径文件操作和命令执行，默认都基于当前默认工作目录。",
         "工作区根目录是安全边界，默认工作目录必须位于工作区根目录内。",
         "",
@@ -43,6 +61,7 @@ def build_system() -> str:
         "- 优先最小改动，避免影响无关文件。",
         "- 修复 bug 时先定位根因，再修改。",
         "- 如果用户明确要求在某个子目录下工作，先调用 `set_working_directory_tool` 切换默认工作目录，再进行后续文件或命令操作。",
+        "- 涉及虚拟环境目录时，优先只在工作区内创建或清理 `.venv`，不要生成 `venv/lib64` 这类跨平台目录结构，也不要把环境目录当成项目源码目录。",
         "- 多步骤任务先拆步骤，再实现，再做一轮自检或 review。",
         "- 只要任务涉及代码修改，完成实现后优先加载 `code-review` skill 做一轮自检，再宣布完成。",
         "",
@@ -75,6 +94,8 @@ def build_system() -> str:
 
     prompt_lines.extend(
         [
+            "",
+            build_memory_prompt_section(),
             "",
             "任务规划建议:",
             "- 多步骤复杂任务优先使用 task 工具创建任务、认领任务、完成任务，并根据依赖推进。",

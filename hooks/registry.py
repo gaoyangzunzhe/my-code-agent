@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any, Callable
+from memory import run_memory_pipeline
 from utils.cecurity import get_workspace_root
 from utils.cecurity import validate_file_operation, validate_command_security
 
@@ -24,6 +25,10 @@ def _noop_after_tool_hook(tool_name: str, tool_args: dict[str, Any], tool_output
 
 def _noop_before_exit_hook(messages: list[dict[str, Any]]) -> None:
     return None
+
+
+def _memory_before_exit_hook(messages: list[dict[str, Any]]) -> None:
+    run_memory_pipeline(messages)
 
 
 def _permission_before_tool_hook(tool_name: str, tool_args: dict[str, Any]) -> HookResult:
@@ -134,9 +139,20 @@ def _artifact_validation_after_tool_hook(tool_name: str, tool_args: dict[str, An
         if not target_path.is_absolute():
             target_path = get_workspace_root() / target_path
 
+        try:
+            path_exists = target_path.exists()
+        except OSError as exc:
+            validation = {
+                "ok": False,
+                "error": "path_validation_failed",
+                "message": f"路径校验跳过: {exc}",
+                "path": str(target_path),
+            }
+            return _append_validation(tool_output, validation)
+
         validation = {
-            "ok": target_path.exists(),
-            "message": "目标文件已存在。" if target_path.exists() else "目标文件不存在，工具结果需要重新检查。",
+            "ok": path_exists,
+            "message": "目标文件已存在。" if path_exists else "目标文件不存在，工具结果需要重新检查。",
             "path": str(target_path),
         }
         return _append_validation(tool_output, validation)
@@ -198,6 +214,7 @@ AFTER_TOOL_HOOKS: list[AfterToolHook] = [
 ]
 
 BEFORE_EXIT_HOOKS: list[BeforeExitHook] = [
+    _memory_before_exit_hook,
     _noop_before_exit_hook,
 ]
 

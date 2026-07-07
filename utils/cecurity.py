@@ -9,10 +9,12 @@ from utils.cli_style import red_text, yellow_text
 
 
 WORKSPACE_ENV_NAME = "WORKSPACE_DIR"
-_workspace_root: Path | None = None
-_working_directory: Path | None = None
 READ_ONLY_OPERATIONS = {"read", "search"}
 WRITE_OPERATIONS = {"write", "edit"}
+DANGEROUS_RETRY_BLOCK_THRESHOLD = 2
+PATH_LIKE_TOKEN_PATTERN = re.compile(r"[a-zA-Z]:\\|[\\/]")
+HIGH_RISK_TARGET_NAMES = {"venv", ".venv", "env", "node_modules", "dist", "build"}
+
 WINDOWS_ABSOLUTELY_FORBIDDEN_COMMAND_PATTERNS = [
     r"(^|\s)format(\.com)?\b",
     r"(^|\s)diskpart\b",
@@ -42,8 +44,20 @@ LINUX_ABSOLUTELY_FORBIDDEN_COMMAND_PATTERNS = [
     r":\(\)\s*\{\s*:\|:&\s*\};:",
 ]
 ABSOLUTELY_FORBIDDEN_COMMAND_PATTERNS = (
-    WINDOWS_ABSOLUTELY_FORBIDDEN_COMMAND_PATTERNS + LINUX_ABSOLUTELY_FORBIDDEN_COMMAND_PATTERNS
+    WINDOWS_ABSOLUTELY_FORBIDDEN_COMMAND_PATTERNS
+    + LINUX_ABSOLUTELY_FORBIDDEN_COMMAND_PATTERNS
 )
+RETRY_GUARDED_COMMAND_PATTERNS = [
+    r"(^|\s)rm\b",
+    r"(^|\s)del\b",
+    r"(^|\s)erase\b",
+    r"(^|\s)rmdir\b",
+    r"(^|\s)rd\b",
+    r"(^|\s)takeown\b",
+    r"(^|\s)icacls\b",
+    r"(^|\s)chmod\b",
+    r"(^|\s)chown\b",
+]
 CONFIRMATION_REQUIRED_COMMAND_PATTERNS = [
     r"(^|\s)rm\b",
     r"(^|\s)del\b",
@@ -72,6 +86,13 @@ CONFIRMATION_REQUIRED_COMMAND_PATTERNS = [
     r"(^|\s)sed\s+-i\b",
     r"(^|\s)(set-content|add-content|out-file)\b",
 ]
+
+_workspace_root: Path | None = None
+_working_directory: Path | None = None
+_dangerous_retry_state = {
+    "target": None,
+    "count": 0,
+}
 
 
 def set_workspace_root(workspace_root: str | Path | None) -> Path:
@@ -190,6 +211,11 @@ def format_display_path(target_path: str | Path) -> str:
         return str(resolved_path)
 
 
+def reset_dangerous_command_retry_state() -> None:
+    _dangerous_retry_state["target"] = None
+    _dangerous_retry_state["count"] = 0
+
+
 def request_user_confirmation(message: str) -> bool:
     print(yellow_text(message))
 
@@ -210,15 +236,82 @@ def _match_command_pattern(command: str, patterns: list[str]) -> str | None:
     return None
 
 
+def _split_command_tokens(command: str) -> list[str]:
+    normalized_command = re.sub(r"[&|;()]", " ", command)
+    return [token.strip("\"'") for token in normalized_command.split() if token.strip("\"'")]
+
+
+def _extract_risky_command_target(command: str) -> str:
+    tokens = _split_command_tokens(command)
+    path_like_tokens: list[str] = []
+
+    for token in tokens:
+        lowered_token = token.lower().rstrip("\\/")
+        if lowered_token in HIGH_RISK_TARGET_NAMES:
+            return lowered_token
+
+        if not PATH_LIKE_TOKEN_PATTERN.search(token):
+            continue
+
+        path_like_tokens.append(lowered_token)
+        path_parts = [part for part in re.split(r"[\\/]+", lowered_token) if part]
+        for part in reversed(path_parts):
+            if part in HIGH_RISK_TARGET_NAMES:
+                return part
+
+    if not path_like_tokens:
+        return "__unknown_target__"
+
+    return path_like_tokens[-1]
+
+
+def _check_dangerous_retry_guard(command: str) -> tuple[bool, str | None, str | None]:
+    guarded_pattern = _match_command_pattern(command, RETRY_GUARDED_COMMAND_PATTERNS)
+    if guarded_pattern is None:
+        return True, None, None
+
+    target = _extract_risky_command_target(command)
+    if _dangerous_retry_state["target"] == target:
+        _dangerous_retry_state["count"] += 1
+    else:
+        _dangerous_retry_state["target"] = target
+        _dangerous_retry_state["count"] = 1
+
+    if _dangerous_retry_state["count"] <= DANGEROUS_RETRY_BLOCK_THRESHOLD:
+        return True, None, None
+
+    print(
+        red_text(
+            "security> 已熔断连续危险重试，请先停下来向用户说明情况，而不是继续尝试破坏性命令。"
+        )
+    )
+    return (
+        False,
+        "dangerous_retry_blocked",
+        (
+            "检测到同一目标上的连续危险命令重试。请停止继续尝试删除、接管权限或强制修改，"
+            "先向用户说明失败原因和当前状态，再等待新的明确指示。"
+        ),
+    )
+
+
 def validate_command_security(command: str) -> tuple[bool, str | None, str | None]:
     blocked_pattern = _match_command_pattern(command, ABSOLUTELY_FORBIDDEN_COMMAND_PATTERNS)
     if blocked_pattern is not None:
         print(red_text(f"security> 已拦截危险命令: {command}"))
-        return False, "dangerous_command_blocked", "命令命中绝对禁止执行的危险命令规则。"
+        return (
+            False,
+            "dangerous_command_blocked",
+            "命令命中了绝对禁止执行的危险命令规则。",
+        )
 
     risky_pattern = _match_command_pattern(command, CONFIRMATION_REQUIRED_COMMAND_PATTERNS)
     if risky_pattern is None:
         return True, None, None
+
+    is_allowed, error_code, error_message = _check_dangerous_retry_guard(command)
+    if not is_allowed:
+        return False, error_code, error_message
 
     confirmed = request_user_confirmation(
         f"检测到有风险的命令，是否继续执行？\n命令: {command}"
@@ -230,7 +323,9 @@ def validate_command_security(command: str) -> tuple[bool, str | None, str | Non
     return True, None, None
 
 
-def validate_file_operation(target_path: str | Path, operation: str) -> tuple[bool, str | None, str | None]:
+def validate_file_operation(
+    target_path: str | Path, operation: str
+) -> tuple[bool, str | None, str | None]:
     if operation in READ_ONLY_OPERATIONS:
         return True, None, None
 
