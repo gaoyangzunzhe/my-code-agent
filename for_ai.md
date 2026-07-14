@@ -112,8 +112,10 @@
 - `run_command_tool`
 - `read_file_tool`
 - `edit_file_tool`
+- `apply_file_edits_tool`
 - `write_file_tool`
 - `search_paths_tool`
+- `search_text_tool`
 - `load_skill_tool`
 - `spawn_subagent_tool`
 - `todo_write_tool`
@@ -123,13 +125,29 @@
 - `claim_task_tool`
 - `complete_task_tool`
 - `delete_task_tool`
+- `validate_changes_tool`
 - `set_working_directory_tool`
 - `get_working_directory_tool`
 - `review_frontend_tool`
 
 说明：
 
-- `read_file_tool`、`edit_file_tool`、`write_file_tool` 的返回结果里都会带 `path`。
+- `read_file_tool` 的返回结果里会带 `path`、`content_hash`、`content_length` 和 `truncated`。
+- `search_text_tool` 用于轻量文本级检索，适合搜 TODO、配置键、日志片段、报错字符串、注释关键字等非符号内容；不要用它替代结构化的符号检索。
+- `edit_file_tool`、`apply_file_edits_tool`、`write_file_tool` 的返回结果里都会带 `path`。
+- `edit_file_tool`、`apply_file_edits_tool`、`write_file_tool` 支持传入 `expected_hash`，用于冲突检测。
+- 所有已注册工具的返回结果现在都应优先包含稳定的顶层协议字段：`action`、`ok`；失败时优先看 `error`，不要只依赖自由文本说明。
+- 对高价值工具结果，优先按 machine hints 驱动下一步：`retryable` 表示是否值得直接重试，`suggested_action` 表示推荐的自动恢复动作，`conflict_type` 表示冲突类型；当前 `run_command_tool`、文件编辑类工具、`review_frontend_tool`、`validate_changes_tool` 已开始收敛到正式 response schema。
+- 优先编辑流程是：先用 `read_file_tool` 读取最新文件和 `content_hash`，再用 `apply_file_edits_tool` 或 `edit_file_tool` 携带 `expected_hash` 执行局部修改。
+- 如果返回 `edit_conflict`，默认策略是先重新读取目标文件，拿到新的 `content_hash` 后基于最新内容自动重试一次。
+- `apply_file_edits_tool` 用于结构化增量编辑，当前支持 `replace_block`、`insert_before`、`insert_after`、`delete_block`。
+- `write_file_tool` 应优先用于新建文件或确实需要整文件重写的场景，不要作为默认的代码修改方式。
+- `validate_changes_tool` 是统一验证入口，会根据本轮已修改文件自动选择合适的验证方式；当前会自动覆盖 Python、JSON、TOML、YAML、Markdown、shell/PowerShell 脚本，以及前端项目的 `review_frontend_tool`。
+- 如果能识别出项目结构，`validate_changes_tool` 还会尝试项目级命令验证，例如：
+  - Node 项目的 `npm run check` / `typecheck` / `build` / `lint`
+  - Python 项目的 `python -m pytest -q`
+- 如果某类项目命令不适用或环境里没有对应工具，它会把“跳过原因”写进检查结果，而不是盲目报错。
+- `validate_changes_tool` 除了原始 `checks` 之外，还会返回 `passed_checks`、`failed_checks`、`skipped_checks`、`primary_failure` 和 `suggested_next_actions`；验证失败时优先根据 `primary_failure` 和 `suggested_next_actions` 继续修复。
 - CLI 里执行这些工具时，也会显示当前操作的文件路径。
 - 相对路径文件操作和命令执行默认基于“当前默认工作目录”，不是一律基于工作区根目录。
 - 如果用户明确要求“在某个子目录下开发”，应优先先调用 `set_working_directory_tool`。
@@ -151,9 +169,11 @@ subagent 相关代码放在 `subagent/`。
   - `run_command_tool`
   - `read_file_tool`
   - `edit_file_tool`
+  - `apply_file_edits_tool`
   - `write_file_tool`
   - `search_paths_tool`
   - `load_skill_tool`
+  - `validate_changes_tool`
 - 子 agent 使用自己的专门 system prompt。
 - 子 agent 跑自己的内部循环，最后只返回最后一条文本消息的内容。
 - 子 agent 的上下文不会回灌给主 agent，只保留最终摘要。

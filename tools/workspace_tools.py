@@ -5,6 +5,7 @@ import json
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
+from protocol.tool_protocol import build_tool_error, build_tool_success
 from utils.cecurity import (
     format_display_path,
     get_working_directory,
@@ -26,23 +27,14 @@ def set_working_directory_tool(directory_path: str) -> str:
     try:
         current_directory = set_working_directory(directory_path)
     except ValueError as exc:
-        return json.dumps(
-            {
-                "ok": False,
-                "error": str(exc),
-            },
-            ensure_ascii=False,
-        )
+        return build_tool_error("set_working_directory", str(exc))
 
     workspace_root = get_workspace_root()
-    return json.dumps(
-        {
-            "ok": True,
-            "workspace_root": str(workspace_root),
-            "working_directory": str(current_directory),
-            "working_directory_display": format_display_path(current_directory),
-        },
-        ensure_ascii=False,
+    return build_tool_success(
+        "set_working_directory",
+        workspace_root=str(workspace_root),
+        working_directory=str(current_directory),
+        working_directory_display=format_display_path(current_directory),
     )
 
 
@@ -51,12 +43,9 @@ def get_working_directory_tool() -> str:
     """获取当前默认工作目录和工作区根目录。"""
     workspace_root = get_workspace_root()
     working_directory = get_working_directory()
-    return json.dumps(
-        {
-            "ok": True,
-            "workspace_root": str(workspace_root),
-            "working_directory": str(working_directory),
-            "working_directory_display": format_display_path(working_directory),
-        },
-        ensure_ascii=False,
+    return build_tool_success(
+        "get_working_directory",
+        workspace_root=str(workspace_root),
+        working_directory=str(working_directory),
+        working_directory_display=format_display_path(working_directory),
     )

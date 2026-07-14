@@ -33,7 +33,6 @@ Thumbs.db
 database/*.db
 tool_output/
 tool_result/
-memory/
 
 # 本地实验文件
 nul

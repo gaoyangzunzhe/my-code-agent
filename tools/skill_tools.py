@@ -5,6 +5,7 @@ import json
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
+from protocol.tool_protocol import build_tool_error, build_tool_success
 from utils.skills import load_skill
 
 
@@ -18,19 +19,11 @@ def load_skill_tool(skill_name: str) -> str:
     try:
         skill = load_skill(skill_name)
     except ValueError as exc:
-        return json.dumps(
-            {
-                "ok": False,
-                "error": str(exc),
-            },
-            ensure_ascii=False,
-        )
+        return build_tool_error("load_skill", str(exc))
 
-    return json.dumps(
-        {
-            "ok": True,
-            "skill": skill,
-            "content": skill["content"],
-        },
-        ensure_ascii=False,
+    return build_tool_success(
+        "load_skill",
+        skill=skill,
+        content=skill["content"],
+        content_length=len(skill["content"]),
     )

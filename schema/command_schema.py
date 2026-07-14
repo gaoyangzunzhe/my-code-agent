@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
+
+from schema.tool_response_schema import ToolResponseSchema
 
 
 class RunCommandInputSchema(BaseModel):
@@ -13,5 +17,18 @@ class RunCommandInputSchema(BaseModel):
     )
     run_in_background: bool = Field(
         default=False,
-        description="是否显式要求在后台执行这个命令。",
+        description="是否显式要求在后台执行该命令。",
     )
+
+
+class RunCommandResponseSchema(ToolResponseSchema):
+    action: Literal["run_command"]
+    returncode: int | None = None
+    cwd: str | None = None
+    run_in_background: bool | None = None
+    stdout: str | None = None
+    stderr: str | None = None
+    created_files: list[str] = Field(default_factory=list)
+    modified_files: list[str] = Field(default_factory=list)
+    removed_files: list[str] = Field(default_factory=list)
+    timeout_seconds: int | None = None

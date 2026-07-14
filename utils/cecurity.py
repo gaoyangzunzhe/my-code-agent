@@ -5,7 +5,14 @@ import re
 from pathlib import Path
 
 from utils.cli_input import prompt_input
-from utils.cli_style import red_text, yellow_text
+from utils.cli_style import (
+    pause_cli_output,
+    print_color_prefix,
+    red_text,
+    resume_cli_output,
+    yellow_text,
+)
+from utils.runtime_context import get_runtime_context
 
 
 WORKSPACE_ENV_NAME = "WORKSPACE_DIR"
@@ -14,6 +21,7 @@ WRITE_OPERATIONS = {"write", "edit"}
 DANGEROUS_RETRY_BLOCK_THRESHOLD = 2
 PATH_LIKE_TOKEN_PATTERN = re.compile(r"[a-zA-Z]:\\|[\\/]")
 HIGH_RISK_TARGET_NAMES = {"venv", ".venv", "env", "node_modules", "dist", "build"}
+READ_ONLY_RULE_FILE_NAMES = {"agent.md", "agents.md"}
 
 WINDOWS_ABSOLUTELY_FORBIDDEN_COMMAND_PATTERNS = [
     r"(^|\s)format(\.com)?\b",
@@ -87,20 +95,32 @@ CONFIRMATION_REQUIRED_COMMAND_PATTERNS = [
     r"(^|\s)(set-content|add-content|out-file)\b",
 ]
 
-_workspace_root: Path | None = None
-_working_directory: Path | None = None
-_dangerous_retry_state = {
-    "target": None,
-    "count": 0,
-}
-
+READ_ONLY_RULE_FILE_WRITE_PATTERNS = [
+    r">\s*[^&|;]*\b(agent|agents)\.md\b",
+    r">>\s*[^&|;]*\b(agent|agents)\.md\b",
+    r"(^|\s)set-content\b.*\b(agent|agents)\.md\b",
+    r"(^|\s)add-content\b.*\b(agent|agents)\.md\b",
+    r"(^|\s)out-file\b.*\b(agent|agents)\.md\b",
+    r"(^|\s)copy\b.*\b(agent|agents)\.md\b",
+    r"(^|\s)copy-item\b.*\b(agent|agents)\.md\b",
+    r"(^|\s)move\b.*\b(agent|agents)\.md\b",
+    r"(^|\s)move-item\b.*\b(agent|agents)\.md\b",
+    r"(^|\s)rename-item\b.*\b(agent|agents)\.md\b",
+    r"(^|\s)ren\b.*\b(agent|agents)\.md\b",
+    r"(^|\s)del\b.*\b(agent|agents)\.md\b",
+    r"(^|\s)erase\b.*\b(agent|agents)\.md\b",
+    r"(^|\s)rm\b.*\b(agent|agents)\.md\b",
+    r"(^|\s)rmdir\b.*\b(agent|agents)\.md\b",
+    r"(^|\s)rd\b.*\b(agent|agents)\.md\b",
+    r"(^|\s)sed\s+-i\b.*\b(agent|agents)\.md\b",
+]
 
 def set_workspace_root(workspace_root: str | Path | None) -> Path:
-    global _workspace_root, _working_directory
+    runtime_context = get_runtime_context()
 
     if workspace_root is None:
-        _workspace_root = None
-        _working_directory = None
+        runtime_context.workspace_root = None
+        runtime_context.working_directory = None
         return get_workspace_root()
 
     resolved_root = Path(workspace_root).expanduser().resolve(strict=False)
@@ -109,14 +129,15 @@ def set_workspace_root(workspace_root: str | Path | None) -> Path:
     if not resolved_root.is_dir():
         raise ValueError("workspace_not_directory")
 
-    _workspace_root = resolved_root
-    _working_directory = resolved_root
-    return _workspace_root
+    runtime_context.workspace_root = resolved_root
+    runtime_context.working_directory = resolved_root
+    return resolved_root
 
 
 def get_workspace_root() -> Path:
-    if _workspace_root is not None:
-        return _workspace_root
+    runtime_context = get_runtime_context()
+    if runtime_context.workspace_root is not None:
+        return runtime_context.workspace_root
 
     configured_root = os.getenv(WORKSPACE_ENV_NAME)
     if configured_root:
@@ -126,11 +147,11 @@ def get_workspace_root() -> Path:
 
 
 def set_working_directory(target_path: str | Path | None) -> Path:
-    global _working_directory
+    runtime_context = get_runtime_context()
 
     if target_path is None:
-        _working_directory = get_workspace_root().resolve()
-        return _working_directory
+        runtime_context.working_directory = get_workspace_root().resolve()
+        return runtime_context.working_directory
 
     workspace_root = get_workspace_root().resolve()
     candidate_path = Path(target_path).expanduser()
@@ -148,25 +169,65 @@ def set_working_directory(target_path: str | Path | None) -> Path:
     except ValueError as exc:
         raise ValueError("working_directory_outside_workspace") from exc
 
-    _working_directory = resolved_path
-    return _working_directory
+    runtime_context.working_directory = resolved_path
+    return resolved_path
 
 
 def get_working_directory() -> Path:
-    if _working_directory is not None:
-        return _working_directory
+    runtime_context = get_runtime_context()
+    if runtime_context.working_directory is not None:
+        return runtime_context.working_directory
 
     return get_workspace_root().resolve()
 
 
-def resolve_path(target_path: str | Path) -> Path:
+def _get_working_directory_parts() -> tuple[str, ...]:
+    workspace_root = get_workspace_root().resolve()
     working_directory = get_working_directory().resolve()
-    candidate_path = Path(target_path)
+
+    try:
+        relative_path = working_directory.relative_to(workspace_root)
+    except ValueError:
+        return ()
+
+    return tuple(relative_path.parts)
+
+
+def _resolve_relative_path(target_path: str | Path) -> Path:
+    workspace_root = get_workspace_root().resolve()
+    working_directory = get_working_directory().resolve()
+    candidate_path = Path(target_path).expanduser()
 
     if candidate_path.is_absolute():
-        return candidate_path.expanduser().resolve(strict=False)
+        return candidate_path.resolve(strict=False)
 
-    return (working_directory / candidate_path).resolve(strict=False)
+    working_directory_parts = _get_working_directory_parts()
+    candidate_parts = candidate_path.parts
+    workspace_relative_candidate = (workspace_root / candidate_path).resolve(strict=False)
+    working_relative_candidate = (working_directory / candidate_path).resolve(strict=False)
+
+    if (
+        working_directory_parts
+        and len(candidate_parts) >= len(working_directory_parts)
+        and tuple(candidate_parts[: len(working_directory_parts)]) == working_directory_parts
+    ):
+        return workspace_relative_candidate
+
+    if (
+        working_directory_parts
+        and candidate_parts
+        and candidate_parts[0] == working_directory_parts[0]
+    ):
+        return workspace_relative_candidate
+
+    if workspace_relative_candidate.exists() and not working_relative_candidate.exists():
+        return workspace_relative_candidate
+
+    return working_relative_candidate
+
+
+def resolve_path(target_path: str | Path) -> Path:
+    return _resolve_relative_path(target_path)
 
 
 def resolve_safe_path(target_path: str) -> Path:
@@ -212,20 +273,25 @@ def format_display_path(target_path: str | Path) -> str:
 
 
 def reset_dangerous_command_retry_state() -> None:
-    _dangerous_retry_state["target"] = None
-    _dangerous_retry_state["count"] = 0
+    runtime_context = get_runtime_context()
+    runtime_context.dangerous_retry_target = None
+    runtime_context.dangerous_retry_count = 0
 
 
 def request_user_confirmation(message: str) -> bool:
-    print(yellow_text(message))
+    pause_cli_output()
+    try:
+        print_color_prefix("", "yellow", message)
 
-    while True:
-        answer = prompt_input("[y/n]> ").strip().lower()
-        if answer == "y":
-            return True
-        if answer == "n":
-            return False
-        print(yellow_text("请输入 y 或 n。"))
+        while True:
+            answer = prompt_input("[y/n]> ").strip().lower()
+            if answer == "y":
+                return True
+            if answer == "n":
+                return False
+            print_color_prefix("", "yellow", "请输入 y 或 n。")
+    finally:
+        resume_cli_output()
 
 
 def _match_command_pattern(command: str, patterns: list[str]) -> str | None:
@@ -238,7 +304,11 @@ def _match_command_pattern(command: str, patterns: list[str]) -> str | None:
 
 def _split_command_tokens(command: str) -> list[str]:
     normalized_command = re.sub(r"[&|;()]", " ", command)
-    return [token.strip("\"'") for token in normalized_command.split() if token.strip("\"'")]
+    return [
+        token.strip("\"'")
+        for token in normalized_command.split()
+        if token.strip("\"'")
+    ]
 
 
 def _extract_risky_command_target(command: str) -> str:
@@ -266,37 +336,44 @@ def _extract_risky_command_target(command: str) -> str:
 
 
 def _check_dangerous_retry_guard(command: str) -> tuple[bool, str | None, str | None]:
+    runtime_context = get_runtime_context()
     guarded_pattern = _match_command_pattern(command, RETRY_GUARDED_COMMAND_PATTERNS)
     if guarded_pattern is None:
         return True, None, None
 
     target = _extract_risky_command_target(command)
-    if _dangerous_retry_state["target"] == target:
-        _dangerous_retry_state["count"] += 1
+    if runtime_context.dangerous_retry_target == target:
+        runtime_context.dangerous_retry_count += 1
     else:
-        _dangerous_retry_state["target"] = target
-        _dangerous_retry_state["count"] = 1
+        runtime_context.dangerous_retry_target = target
+        runtime_context.dangerous_retry_count = 1
 
-    if _dangerous_retry_state["count"] <= DANGEROUS_RETRY_BLOCK_THRESHOLD:
+    if runtime_context.dangerous_retry_count <= DANGEROUS_RETRY_BLOCK_THRESHOLD:
         return True, None, None
 
-    print(
-        red_text(
-            "security> 已熔断连续危险重试，请先停下来向用户说明情况，而不是继续尝试破坏性命令。"
-        )
-    )
+    print(red_text("security> 已熔断连续危险重试，请先停下来向用户说明情况，而不是继续尝试破坏性命令。"))
     return (
         False,
         "dangerous_retry_blocked",
-        (
-            "检测到同一目标上的连续危险命令重试。请停止继续尝试删除、接管权限或强制修改，"
-            "先向用户说明失败原因和当前状态，再等待新的明确指示。"
-        ),
+        "检测到同一目标上的连续危险命令重试。请停止继续尝试删除、接管权限或强制修改，先向用户说明失败原因和当前状态，再等待新的明确指示。",
     )
 
 
 def validate_command_security(command: str) -> tuple[bool, str | None, str | None]:
-    blocked_pattern = _match_command_pattern(command, ABSOLUTELY_FORBIDDEN_COMMAND_PATTERNS)
+    normalized_command = command.strip().lower()
+    if any(file_name in normalized_command for file_name in READ_ONLY_RULE_FILE_NAMES):
+        for pattern in READ_ONLY_RULE_FILE_WRITE_PATTERNS:
+            if re.search(pattern, normalized_command):
+                print(red_text(f"security> 项目指令文件是只读的，禁止修改: {command}"))
+                return (
+                    False,
+                    "read_only_instruction_file",
+                    "项目指令文件只能读取，不能修改。",
+                )
+
+    blocked_pattern = _match_command_pattern(
+        command, ABSOLUTELY_FORBIDDEN_COMMAND_PATTERNS
+    )
     if blocked_pattern is not None:
         print(red_text(f"security> 已拦截危险命令: {command}"))
         return (
@@ -326,6 +403,10 @@ def validate_command_security(command: str) -> tuple[bool, str | None, str | Non
 def validate_file_operation(
     target_path: str | Path, operation: str
 ) -> tuple[bool, str | None, str | None]:
+    file_name = Path(target_path).name.lower()
+    if file_name in READ_ONLY_RULE_FILE_NAMES and operation not in READ_ONLY_OPERATIONS:
+        return False, "read_only_instruction_file", "项目指令文件只能读取，不能修改。"
+
     if operation in READ_ONLY_OPERATIONS:
         return True, None, None
 

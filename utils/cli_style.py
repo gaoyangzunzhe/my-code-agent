@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 from contextlib import contextmanager
 
 from colorama import Fore, Style, just_fix_windows_console
@@ -22,6 +23,10 @@ WINDOWS_COLOR_MAP = {
     "red": 0x0C,
     "green": 0x0A,
 }
+_print_lock = threading.RLock()
+_output_pause_event = threading.Event()
+_output_pause_event.set()
+_output_pause_owner: int | None = None
 
 
 def color_text(text: str, color: str) -> str:
@@ -42,6 +47,25 @@ def red_text(text: str) -> str:
 
 def green_text(text: str) -> str:
     return color_text(text, GREEN)
+
+
+def pause_cli_output() -> None:
+    global _output_pause_owner
+    _output_pause_owner = threading.get_ident()
+    _output_pause_event.clear()
+
+
+def resume_cli_output() -> None:
+    global _output_pause_owner
+    _output_pause_owner = None
+    _output_pause_event.set()
+
+
+def _wait_until_output_allowed() -> None:
+    current_thread_id = threading.get_ident()
+    if _output_pause_owner == current_thread_id:
+        return
+    _output_pause_event.wait()
 
 
 @contextmanager
@@ -84,20 +108,22 @@ def print_color_prefix(
     end: str = "\n",
     flush: bool = False,
 ) -> None:
-    with _windows_console_color(color_name) as used_native_color:
-        if used_native_color:
-            sys.stdout.write(prefix)
-            sys.stdout.write(content)
-            sys.stdout.write(end)
-            if flush:
-                sys.stdout.flush()
-            return
+    _wait_until_output_allowed()
+    with _print_lock:
+        with _windows_console_color(color_name) as used_native_color:
+            if used_native_color:
+                sys.stdout.write(prefix)
+                sys.stdout.write(content)
+                sys.stdout.write(end)
+                if flush:
+                    sys.stdout.flush()
+                return
 
-    color_func_map = {
-        "cyan": cyan_text,
-        "yellow": yellow_text,
-        "red": red_text,
-        "green": green_text,
-    }
-    color_func = color_func_map.get(color_name, lambda text: text)
-    print(f"{color_func(prefix)}{content}", end=end, flush=flush)
+        color_func_map = {
+            "cyan": cyan_text,
+            "yellow": yellow_text,
+            "red": red_text,
+            "green": green_text,
+        }
+        color_func = color_func_map.get(color_name, lambda text: text)
+        print(f"{color_func(prefix)}{content}", end=end, flush=flush)

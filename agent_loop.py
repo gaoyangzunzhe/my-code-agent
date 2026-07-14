@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from langchain_core.messages import HumanMessage
+
 from background_task import (
     build_background_notification_message,
     build_background_placeholder_tool_message,
@@ -30,12 +32,14 @@ from utils.message_utils import (
     normalize_messages,
     serialize_message,
 )
+from utils.runtime_context import reset_runtime_context
 from utils.stream import stream_llm_response
 
 MAX_AGENT_STEPS = 100
 
 
 def agent_loop(payload: dict[str, Any]) -> dict[str, Any]:
+    reset_runtime_context()
     reset_dangerous_command_retry_state()
 
     payload = apply_context_compact(payload, "snip_compact", snip_compact)
@@ -71,6 +75,14 @@ def agent_loop(payload: dict[str, Any]) -> dict[str, Any]:
         messages.append(response)
 
         if not response.tool_calls:
+            validation_payload = {
+                "messages": [serialize_message(message) for message in messages]
+            }
+            is_allowed, blocked_message = run_before_llm_hooks(validation_payload)
+            if not is_allowed and blocked_message:
+                messages.append(HumanMessage(content=blocked_message))
+                continue
+
             result = {
                 "ok": True,
                 "reply": extract_text_content(response.content),
@@ -108,6 +120,7 @@ def main() -> None:
     args = parse_launch_args()
     launch_config = build_launch_config(args)
     initialize_agent_runtime(launch_config)
+
     messages: list[dict[str, str]] = []
     print_color_prefix(
         "agent> ",

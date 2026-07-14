@@ -10,6 +10,7 @@ from langchain_core.messages import HumanMessage, ToolMessage
 
 from tools.command_tools import run_command_tool
 from utils.agent_runtime import execute_tool_output
+from utils.runtime_context import clone_runtime_context, set_runtime_context
 
 
 BACKGROUND_RESULT_PREVIEW_CHARS = 200
@@ -81,8 +82,10 @@ def create_background_task(
             "command": command,
             "status": "running",
         }
+    runtime_context = clone_runtime_context()
 
     def worker() -> None:
+        set_runtime_context(clone_runtime_context(runtime_context))
         result = execute_tool_output_from_call(tool_call, tool_map, log_prefix=log_prefix)
         with background_lock:
             if bg_id in background_tasks:

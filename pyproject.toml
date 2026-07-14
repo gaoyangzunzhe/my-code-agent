@@ -21,16 +21,3 @@ my-code-agent = "agent_loop:main"
 
 [tool.setuptools]
 py-modules = ["agent_loop"]
-
-[tool.setuptools.packages.find]
-include = [
-    "background_task*",
-    "context_compact*",
-    "hooks*",
-    "memory*",
-    "schema*",
-    "subagent*",
-    "task*",
-    "tools*",
-    "utils*",
-]

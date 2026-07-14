@@ -3,9 +3,17 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any, Callable
+
 from memory import run_memory_pipeline
 from utils.cecurity import get_workspace_root
 from utils.cecurity import validate_file_operation, validate_command_security
+from utils.validation_runtime import (
+    get_modified_files,
+    get_validation_state,
+    mark_file_modified,
+    mark_validation_requested,
+    mark_validation_result,
+)
 
 
 HookResult = tuple[bool, str | None]
@@ -17,6 +25,34 @@ BeforeExitHook = Callable[[list[dict[str, Any]]], None]
 
 def _noop_before_llm_hook(payload: dict[str, Any]) -> HookResult:
     return True, None
+
+
+def _validation_before_llm_hook(payload: dict[str, Any]) -> HookResult:
+    state = get_validation_state()
+    if not state.validation_required:
+        return True, None
+    if state.validation_requested:
+        return True, None
+
+    modified_files = get_modified_files()
+    if not modified_files:
+        return True, None
+
+    state.validation_requested = True
+    validation_instruction = "\n".join(
+        [
+            "你本轮已经修改了文件，但还没有完成统一验证。",
+            "请先根据本轮修改的文件类型选择最合适的验证方式，再继续。",
+            "验证规则：",
+            "- 如果改动包含 html/css/js/ts/tsx/jsx/vue 等前端文件，优先调用 `review_frontend_tool`。",
+            "- 如果改动主要是 Python 文件，至少重新读取关键文件并检查结构；必要时调用命令行或 code-review skill 做进一步验证。",
+            "- 如果改动是多文件逻辑修改，优先做一轮 review，而不是直接宣布完成。",
+            "- 如果验证发现问题，继续修改并再次验证。",
+            "本轮已修改文件:",
+            *[f"- {file_path}" for file_path in modified_files],
+        ]
+    )
+    return False, validation_instruction
 
 
 def _noop_after_tool_hook(tool_name: str, tool_args: dict[str, Any], tool_output: str) -> str:
@@ -49,6 +85,16 @@ def _permission_before_tool_hook(tool_name: str, tool_args: dict[str, Any]) -> H
     if tool_name == "edit_file_tool":
         file_path = str(tool_args.get("file_path", ""))
         is_allowed, error_code, error_message = validate_file_operation(file_path, "edit")
+        if is_allowed:
+            return True, None
+        return False, _build_error_output(error_code, error_message)
+
+    if tool_name == "apply_file_edits_tool":
+        file_path = str(tool_args.get("file_path", ""))
+        operation_name = "write" if bool(tool_args.get("create_if_missing")) else "edit"
+        is_allowed, error_code, error_message = validate_file_operation(
+            file_path, operation_name
+        )
         if is_allowed:
             return True, None
         return False, _build_error_output(error_code, error_message)
@@ -130,7 +176,7 @@ def _should_validate_command_artifact(command: str) -> bool:
 
 
 def _artifact_validation_after_tool_hook(tool_name: str, tool_args: dict[str, Any], tool_output: str) -> str:
-    if tool_name in {"write_file_tool", "edit_file_tool"}:
+    if tool_name in {"write_file_tool", "edit_file_tool", "apply_file_edits_tool"}:
         file_path = tool_args.get("file_path")
         if not file_path:
             return tool_output
@@ -200,7 +246,38 @@ def _artifact_validation_after_tool_hook(tool_name: str, tool_args: dict[str, An
     return _append_validation(tool_output, validation)
 
 
+def _validation_state_after_tool_hook(
+    tool_name: str,
+    tool_args: dict[str, Any],
+    tool_output: str,
+) -> str:
+    try:
+        payload = json.loads(tool_output)
+    except json.JSONDecodeError:
+        return tool_output
+
+    if tool_name in {"edit_file_tool", "apply_file_edits_tool", "write_file_tool"}:
+        if payload.get("ok"):
+            file_path = tool_args.get("file_path")
+            if isinstance(file_path, str) and file_path.strip():
+                mark_file_modified(file_path)
+        return tool_output
+
+    if tool_name == "review_frontend_tool":
+        mark_validation_requested()
+        mark_validation_result(bool(payload.get("ok")))
+        return tool_output
+
+    if tool_name == "validate_changes_tool":
+        mark_validation_requested()
+        mark_validation_result(bool(payload.get("ok")))
+        return tool_output
+
+    return tool_output
+
+
 BEFORE_LLM_HOOKS: list[BeforeLlmHook] = [
+    _validation_before_llm_hook,
     _noop_before_llm_hook,
 ]
 
@@ -210,6 +287,7 @@ BEFORE_TOOL_HOOKS: list[BeforeToolHook] = [
 
 AFTER_TOOL_HOOKS: list[AfterToolHook] = [
     _artifact_validation_after_tool_hook,
+    _validation_state_after_tool_hook,
     _noop_after_tool_hook,
 ]
 

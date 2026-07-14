@@ -7,7 +7,8 @@ from pathlib import Path
 
 from langchain_core.tools import tool
 
-from schema.command_schema import RunCommandInputSchema
+from protocol.tool_protocol import build_tool_payload
+from schema.command_schema import RunCommandInputSchema, RunCommandResponseSchema
 from utils.cecurity import get_working_directory, get_workspace_root
 
 
@@ -76,6 +77,24 @@ def _is_bash_available(bash_path: str) -> bool:
     return completed.returncode == 0
 
 
+def _with_command_hints(payload: dict[str, object]) -> dict[str, object]:
+    error_code = payload.get("error")
+    if error_code == "command_timeout":
+        payload["retryable"] = True
+        payload["suggested_action"] = "retry_with_longer_timeout_or_background"
+        return payload
+
+    if error_code == "command_execution_failed":
+        payload["retryable"] = True
+        payload["suggested_action"] = "check_command_shell_and_working_directory"
+        return payload
+
+    if payload.get("ok") is False and payload.get("returncode") is not None:
+        payload["suggested_action"] = "inspect_stdout_stderr_and_fix_then_retry"
+
+    return payload
+
+
 def run_command(
     command: str,
     timeout_seconds: int = DEFAULT_COMMAND_TIMEOUT_SECONDS,
@@ -97,26 +116,32 @@ def run_command(
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
-        return json.dumps(
-            {
+        return build_tool_payload(
+            "run_command",
+            _with_command_hints(
+                {
                 "ok": False,
                 "error": "command_timeout",
                 "timeout_seconds": timeout_seconds,
                 "run_in_background": run_in_background,
                 "stdout": _truncate_text(exc.stdout or ""),
                 "stderr": _truncate_text(exc.stderr or ""),
-            },
-            ensure_ascii=False,
+                }
+            ),
+            response_schema=RunCommandResponseSchema,
         )
     except Exception as exc:  # pragma: no cover
-        return json.dumps(
-            {
+        return build_tool_payload(
+            "run_command",
+            _with_command_hints(
+                {
                 "ok": False,
                 "error": "command_execution_failed",
                 "run_in_background": run_in_background,
                 "message": str(exc),
-            },
-            ensure_ascii=False,
+                }
+            ),
+            response_schema=RunCommandResponseSchema,
         )
 
     after_snapshot = _collect_workspace_snapshot(workspace_root)
@@ -124,8 +149,10 @@ def run_command(
         before_snapshot, after_snapshot
     )
 
-    return json.dumps(
-        {
+    return build_tool_payload(
+        "run_command",
+        _with_command_hints(
+            {
             "ok": completed.returncode == 0,
             "returncode": completed.returncode,
             "cwd": str(Path(working_directory)),
@@ -135,8 +162,9 @@ def run_command(
             "created_files": created_files,
             "modified_files": modified_files,
             "removed_files": removed_files,
-        },
-        ensure_ascii=False,
+            }
+        ),
+        response_schema=RunCommandResponseSchema,
     )
 
 

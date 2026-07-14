@@ -6,6 +6,7 @@ from typing import Any
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
+from protocol.tool_protocol import build_tool_error, build_tool_success
 from utils.cli_style import cyan_text, green_text, yellow_text
 
 
@@ -83,19 +84,10 @@ def todo_write_tool(todos: list[dict[str, str]]) -> str:
     try:
         updated_todos = todo_write(todos)
     except ValueError as exc:
-        return json.dumps(
-            {
-                "ok": False,
-                "error": str(exc),
-            },
-            ensure_ascii=False,
-        )
+        return build_tool_error("todo_write", str(exc))
 
-    return json.dumps(
-        {
-            "ok": True,
-            "todos": updated_todos,
-            "count": len(updated_todos),
-        },
-        ensure_ascii=False,
+    return build_tool_success(
+        "todo_write",
+        todos=updated_todos,
+        count=len(updated_todos),
     )
