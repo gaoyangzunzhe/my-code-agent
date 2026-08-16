@@ -53,6 +53,93 @@
 
 依赖极简：仅 `openai`、`pydantic`、`prompt-toolkit`、`python-dotenv`。
 
+### 架构总览
+
+```mermaid
+flowchart TB
+  subgraph entry_layer["入口 / 交互层"]
+    cli["agent_loop.py<br/>CLI REPL / agent_loop"]
+  end
+
+  subgraph harness_layer["Harness 核心层（utils/）"]
+    message_protocol["messages.py<br/>消息协议与 Chunk 聚合"]
+    message_util["message_utils.py<br/>系统提示词 / 序列化"]
+    llm_client["llm.py<br/>OpenAI-compatible LLM Client"]
+    stream_aggregator["stream.py<br/>流式输出与聚合"]
+    runtime["agent_runtime.py<br/>工具执行派发"]
+    security["cecurity.py<br/>工作区路径 / 命令校验"]
+    runtime_support["agent_init / agent_launch<br/>runtime_context / cli_*"]
+  end
+
+  subgraph capability_layer["能力子系统"]
+    tools["tools/（31 个工具）<br/>file / command / task / todo / memory / skill<br/>subagent / agent_team / frontend / validation / workspace"]
+    tool_protocol["protocol/tool_protocol.py<br/>统一工具 JSON 输出"]
+    schemas["schema/*.py<br/>Pydantic 输入 / 输出模型"]
+
+    subagent["subagent/<br/>run_subagent_task"]
+    agent_team["agent_team/<br/>并发 teammate / 事件回传"]
+    background["background_task/<br/>慢工具后台执行"]
+    editing["editing/<br/>content_hash 冲突处理"]
+    task_system["task/<br/>SQLite 任务系统"]
+    memory["memory/<br/>run_memory_pipeline"]
+    hooks["hooks/<br/>LLM / 工具 / 退出钩子"]
+  end
+
+  subgraph cross_cutting["横切 / 支撑"]
+    context_compact["context_compact/<br/>payload 与轮内上下文压缩"]
+    storage["database/<br/>tasks.db"]
+    resources["prompt/ 与 skills/"]
+    memory_store[".memory/*.md 与索引"]
+    deps["pyproject.toml<br/>openai / pydantic / prompt-toolkit / dotenv"]
+  end
+
+  cli -->|"调用"| message_util
+  cli -->|"调用"| llm_client
+  cli -->|"调用"| stream_aggregator
+  cli -->|"调用"| runtime
+  cli -->|"调用"| context_compact
+
+  cli -.->|"payload: {messages: [...]}"| message_util
+  message_util -->|"normalize_messages / ensure_system_message"| message_protocol
+  message_util -.->|"消息序列化契约:<br/>{role, content, tool_calls, name, tool_call_id}"| cli
+  resources -.->|"工作区 / 记忆 / skill 信息"| message_util
+
+  llm_client -->|"bind_tools / invoke / stream"| tools
+  runtime -->|"tool.invoke(args) / @tool"| tools
+  schemas -.->|"args_schema / response_schema"| tools
+  tools -->|"build_tool_payload / success / error"| tool_protocol
+  tool_protocol -.->|"工具输出 JSON:<br/>{ok: bool, action: str, ...}"| runtime
+
+  llm_client -.->|"OpenAI chat 线格式<br/>DeepSeek 兼容端点"| message_protocol
+  llm_client -.->|"规范化 tool_calls:<br/>{id, name, args, type}"| stream_aggregator
+  stream_aggregator -->|"AIMessageChunk.__add__"| message_protocol
+  stream_aggregator -->|"message_chunk_to_message"| cli
+
+  runtime -->|"before / after 工具钩子"| hooks
+  cli -->|"before / after LLM 钩子"| hooks
+  cli -->|"退出钩子"| hooks
+  runtime -->|"路径 / 命令校验"| security
+
+  tools --> subagent
+  tools --> agent_team
+  tools --> background
+  tools --> editing
+  tools --> task_system
+  tools --> memory
+
+  subagent -.->|"子循环结果"| runtime
+  agent_team -.->|"事件 / 完成通知 HumanMessage"| cli
+  background -.->|"异步结果"| runtime
+  editing -.->|"content_hash 版本状态"| tools
+  task_system --> storage
+  hooks -->|"退出时触发"| memory
+  memory --> memory_store
+  context_compact -->|"超阈值压缩后的 messages"| cli
+  deps -.->|"最小运行依赖"| harness_layer
+```
+
+完整的 agent 主循环时序图及分层说明见 [docs/architecture.md](docs/architecture.md)。图由 Mermaid 渲染,在 GitHub 上直接显示。
+
 ## 核心能力
 
 ### 1. 工作区感知
