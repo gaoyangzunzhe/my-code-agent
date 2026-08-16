@@ -6,30 +6,46 @@ from pydantic import BaseModel, Field
 
 
 SubagentMode = Literal["read_only", "review", "implement"]
+SubagentRole = Literal["subagent", "teammate"]
 
 
 class SubagentTaskSchema(BaseModel):
-    task_id: str = Field(..., description="子任务唯一标识。")
-    name: str = Field(..., description="子任务名称。")
-    description: str = Field(..., description="子任务详细说明。")
+    task_id: str = Field(..., description="????????")
+    name: str = Field(..., description="??????")
+    description: str = Field(..., description="????????")
     mode: SubagentMode = Field(
-        default="read_only", description="子 agent 模式，可选 read_only、review 或 implement。"
+        default="read_only",
+        description="? agent ????? read_only?review ? implement?",
     )
     expected_output: str = Field(
-        default="返回简洁摘要和关键证据。", description="期望子 agent 返回的结果形式。"
+        default="????????????",
+        description="??? agent ????????",
     )
-    read_only: bool = Field(default=True, description="是否只允许只读执行。")
+    read_only: bool = Field(default=True, description="??????????")
+    agent_role: SubagentRole = Field(
+        default="subagent",
+        description="????????? subagent ???? teammate?",
+    )
+    actor_name: str | None = Field(
+        default=None,
+        description="??????????? teammate ???",
+    )
+    enable_agent_team_tools: bool = Field(
+        default=False,
+        description="?????? agent team ???????",
+    )
 
 
 class SpawnSubagentInputSchema(BaseModel):
-    description: str = Field(..., description="交给单个子 agent 的任务描述。")
+    description: str = Field(..., description="????? agent ??????")
 
 
 class SpawnSubagentsInputSchema(BaseModel):
     tasks: list[SubagentTaskSchema] = Field(
-        ..., description="需要并发执行的一组子任务。"
+        ...,
+        description="?????????????",
     )
-    max_workers: int = Field(default=3, ge=1, le=8, description="最大并发子 agent 数量。")
+    max_workers: int = Field(default=3, ge=1, le=8, description="????? agent ???")
 
 
 class SubagentResultSchema(BaseModel):

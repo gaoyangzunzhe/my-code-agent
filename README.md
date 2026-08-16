@@ -8,21 +8,50 @@
 
 它当前可以：
 
-- 读取、写入、编辑文件
-- 搜索项目中的文件路径
-- 执行带安全限制的命令行命令
-- 用 task 工具管理多步骤复杂任务
+- 读取、写入、编辑、搜索文件，支持基于 `content_hash` 的版本校验与冲突处理
+- 执行带安全限制的命令行命令，慢命令可放后台执行
+- 用 task 工具规划和管理多步骤复杂任务
 - 用 todo 工具维护短期执行清单
 - 加载本地 skill
-- 创建独立上下文的子 agent
+- 创建独立上下文的子 agent，支持并发拆分只读调查与 review 任务
+- 启动 agent 团队协作，多个 teammate 并行推进任务并回传更新
+- 维护长期记忆：自动抽取、整合、按需加载（`.memory/*.md`）
+- 前端工作流：质量约束 + `review_frontend_tool` 自检
+- 改码后用 `validate_changes_tool` 统一验证
 - 自动压缩长上下文
-- 把慢命令放到后台执行
+- 基于工作区安全边界与钩子系统的可控执行
 
 它的设计目标是更接近专业 CLI agent：
 
 - 安装一次即可复用
 - 可以在别的项目目录中直接启动
 - 默认把当前终端目录当作工作区
+
+## 技术架构：自研 harness，零框架依赖
+
+本项目不依赖任何 agent 框架（如 langchain），agent 循环、消息协议、工具封装、流式聚合、LLM 客户端全部自研实现。三个核心抽象层：
+
+### 消息协议 `utils/messages.py`
+
+- `BaseMessage` / `SystemMessage` / `HumanMessage` / `AIMessage` / `ToolMessage` / `AIMessageChunk`：自研 dataclass 消息层级
+- `AIMessageChunk.__add__`：自行实现流式增量合并——文本跨 chunk 拼接，工具调用片段按 OpenAI `index` 合并，参数 JSON 字符串跨片段累加
+- `message_chunk_to_message`：把累加完成的流式 chunk 最终化为完整消息
+- `to_openai_messages`：自研消息对象 → OpenAI chat 线格式的转换
+- 统一序列化契约 `{"role", "content", "tool_calls", "name", "tool_call_id"}`，供上下文压缩、hooks、CLI 会话复用
+
+### 工具协议 `utils/tool.py`
+
+- `Tool` 包装类：`name` / `description` / `args_schema` / `invoke(dict)`
+- `tool` 装饰器：同时支持 `@tool(args_schema=...)` 与裸 `@tool`（零参工具）
+- `to_openai_spec()`：基于 pydantic `args_schema.model_json_schema()` 自行生成 LLM 工具声明
+
+### LLM 客户端 `utils/llm.py`
+
+- `LLMClient`：直接用 openai SDK 调用 OpenAI 兼容接口（如 DeepSeek）
+- 统一接口 `bind_tools` / `invoke` / `stream`
+- 自行解析非流式与流式响应，把 OpenAI 的 `tool_calls` 规范化成 `{"id", "name", "args", "type"}` 结构，供工具派发直接消费
+
+依赖极简：仅 `openai`、`pydantic`、`prompt-toolkit`、`python-dotenv`。
 
 ## 核心能力
 
@@ -95,7 +124,7 @@ Task 使用 SQLite 持久化保存，当前支持：
 ## 项目结构
 
 ```text
-agent_loop.py
+agent_loop.py              agent 主循环与 CLI 入口
 pyproject.toml
 README.md
 LICENSE
@@ -104,16 +133,26 @@ LICENSE
 setup_windows.bat
 install_windows_path.bat
 uninstall_windows_path.bat
-tools/
-utils/
-hooks/
-skills/
-schema/
-subagent/
-task/
-background_task/
-context_compact/
-database/
+tools/                     工具实现（基于自研 @tool 装饰器）
+utils/                     自研 harness：消息、工具、LLM 客户端、流式聚合
+  messages.py              自研消息类型 + chunk 合并 + 线格式转换
+  tool.py                  自研 @tool 装饰器 + Tool 包装类
+  llm.py                   openai SDK 直连的 LLM 客户端
+  stream.py                流式输出与聚合
+  message_utils.py         系统提示词、消息序列化/反序列化
+agent_team/               agent 团队协作
+subagent/                  子 agent
+task/                      task 系统（SQLite 持久化）
+background_task/           后台任务
+context_compact/           上下文压缩
+memory/                    长期记忆（.memory/*.md）
+editing/                   文件编辑服务
+protocol/                  工具响应协议
+schema/                    pydantic 输入/输出模型
+hooks/                     钩子（工具前后、LLM 前后、退出等）
+skills/                    skill 定义
+database/                  数据库
+prompt/                    提示词资源
 ```
 
 ## 运行要求

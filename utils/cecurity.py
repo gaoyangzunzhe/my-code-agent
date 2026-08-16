@@ -30,6 +30,8 @@ WINDOWS_ABSOLUTELY_FORBIDDEN_COMMAND_PATTERNS = [
     r"(^|\s)cipher\s+/w\b",
     r"(^|\s)shutdown\b",
     r"(^|\s)powershell(\.exe)?\s+.*remove-item\s+.*-recurse\s+.*-force\s+[a-z]:\\?$",
+    r"(^|\s)remove-item\b.*(-recurse\b|-r\b).*[a-z]:\\?$",
+    r"(^|\s)ri\b.*(-recurse\b|-r\b).*[a-z]:\\?$",
     r"(^|\s)del\s+/f\s+/s\s+/q\s+[a-z]:\\?$",
     r"(^|\s)rmdir\s+/s\s+/q\s+[a-z]:\\?$",
     r"(^|\s)rd\s+/s\s+/q\s+[a-z]:\\?$",
@@ -65,6 +67,10 @@ RETRY_GUARDED_COMMAND_PATTERNS = [
     r"(^|\s)icacls\b",
     r"(^|\s)chmod\b",
     r"(^|\s)chown\b",
+    r"(^|\s)remove-item\b",
+    r"(^|\s)remove-childitem\b",
+    r"(^|\s)ri\b",
+    r"(^|\s)clear-content\b",
 ]
 CONFIRMATION_REQUIRED_COMMAND_PATTERNS = [
     r"(^|\s)rm\b",
@@ -93,6 +99,10 @@ CONFIRMATION_REQUIRED_COMMAND_PATTERNS = [
     r"(^|\s)kubectl\s+(delete|apply|replace|scale|rollout)\b",
     r"(^|\s)sed\s+-i\b",
     r"(^|\s)(set-content|add-content|out-file)\b",
+    r"(^|\s)remove-item\b",
+    r"(^|\s)remove-childitem\b",
+    r"(^|\s)ri\b",
+    r"(^|\s)clear-content\b",
 ]
 
 READ_ONLY_RULE_FILE_WRITE_PATTERNS = [
@@ -113,6 +123,12 @@ READ_ONLY_RULE_FILE_WRITE_PATTERNS = [
     r"(^|\s)rmdir\b.*\b(agent|agents)\.md\b",
     r"(^|\s)rd\b.*\b(agent|agents)\.md\b",
     r"(^|\s)sed\s+-i\b.*\b(agent|agents)\.md\b",
+]
+# 涉及指令文件时，只有命中这些"纯查看"命令才放行，其余一律要求用户确认，
+# 防止 python -c "open('agent.md','w')..." 这类命令绕过上面的写模式正则。
+READ_ONLY_VIEW_COMMAND_PATTERNS = [
+    r"(^|\s)(cat|type|more|less|head|tail|grep|rg|findstr|select-string|get-content|gc|ls|dir|gci)\b",
+    r"git\s+(show|log|grep|status|diff|blame)\b",
 ]
 
 def set_workspace_root(workspace_root: str | Path | None) -> Path:
@@ -369,6 +385,20 @@ def validate_command_security(command: str) -> tuple[bool, str | None, str | Non
                     False,
                     "read_only_instruction_file",
                     "项目指令文件只能读取，不能修改。",
+                )
+
+        # 命中写模式之外但无法识别为纯查看命令的（如 python -c、node -e），
+        # 无法靠正则排除写意图，改为要求用户显式确认。
+        if _match_command_pattern(command, READ_ONLY_VIEW_COMMAND_PATTERNS) is None:
+            confirmed = request_user_confirmation(
+                f"命令涉及项目指令文件（只读保护），且无法识别为纯查看命令，是否仍要执行？\n命令: {command}"
+            )
+            if not confirmed:
+                print(yellow_text("security> 用户拒绝执行涉及指令文件的命令。"))
+                return (
+                    False,
+                    "user_denied",
+                    "用户拒绝执行涉及项目指令文件的命令。",
                 )
 
     blocked_pattern = _match_command_pattern(

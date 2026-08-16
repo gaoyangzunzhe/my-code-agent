@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from langchain_core.tools import tool
+from utils.tool import tool
 
 from protocol.tool_protocol import build_tool_error, build_tool_success
 from schema.frontend_schema import ReviewFrontendInputSchema, ReviewFrontendResponseSchema

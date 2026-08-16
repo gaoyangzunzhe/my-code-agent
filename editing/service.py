@@ -15,6 +15,7 @@ from utils.cecurity import format_display_path
 
 _file_locks: dict[str, threading.Lock] = {}
 _file_locks_guard = threading.Lock()
+FILE_LOCK_CACHE_MAX_SIZE = 4096
 
 
 def _get_file_lock(file_path: Path) -> threading.Lock:
@@ -24,6 +25,14 @@ def _get_file_lock(file_path: Path) -> threading.Lock:
         if lock is None:
             lock = threading.Lock()
             _file_locks[lock_key] = lock
+            # 防止长会话里编辑过的文件无限累积锁对象导致内存泄漏。
+            # 超过上限时丢弃最旧的锁；正在写文件的线程还持有 lock 对象本身，
+            # 即使从字典里移除也不影响其正确性（并发安全由锁对象保证）。
+            if len(_file_locks) > FILE_LOCK_CACHE_MAX_SIZE:
+                try:
+                    _file_locks.pop(next(iter(_file_locks)))
+                except StopIteration:
+                    pass
         return lock
 
 

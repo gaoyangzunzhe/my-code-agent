@@ -7,7 +7,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from langchain_core.tools import tool
+from utils.tool import tool
 
 from protocol.tool_protocol import build_tool_success
 from schema.validation_schema import (

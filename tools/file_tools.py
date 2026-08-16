@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from langchain_core.tools import tool
+from utils.tool import tool
 
 from editing import apply_file_edits, read_file_snapshot, replace_text_in_file, write_text_file
 from protocol.tool_protocol import build_tool_error, build_tool_payload, build_tool_success

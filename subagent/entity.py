@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import re
 
-from langchain_core.messages import HumanMessage, SystemMessage
+from utils.messages import HumanMessage, SystemMessage
 
 from hooks import run_before_llm_hooks
 from schema.subagent_schema import SubagentResultSchema, SubagentTaskSchema
+from tools.agent_team_tools import (
+    collect_agent_team_inbox_tool,
+    send_agent_team_message_tool,
+)
 from tools.command_tools import run_command_tool
 from tools.file_tools import (
     apply_file_edits_tool,
@@ -23,6 +27,7 @@ from utils.cecurity import get_working_directory, get_workspace_root
 from utils.llm import load_llm
 from utils.message_utils import extract_text_content
 from utils.project_rules import build_project_rules_section
+from utils.runtime_context import get_runtime_context
 
 
 SUBAGENT_MAX_STEPS = 10
@@ -46,77 +51,97 @@ def _build_subagent_system_prompt(task: SubagentTaskSchema) -> str:
     workspace_root = get_workspace_root()
     working_directory = get_working_directory()
     task_mode = _normalize_task_mode(task)
+    is_teammate = task.agent_role == "teammate"
 
     if task_mode == "implement":
-        permission_line = "你可以在允许范围内执行局部修改任务。"
-        tool_line = "你可使用的工具包括文件工具、命令行工具和 load_skill_tool。"
-        mode_guidance = "你的任务是局部实现或局部修改，优先最小改动，并在结束前复查是否真的满足目标。遇到 edit_conflict 时，先重新读取目标文件并基于最新 content_hash 自动重试一次。完成修改后，优先调用 validate_changes_tool 做统一验证。"
-        output_rule = "输出要简洁说明改了什么、为什么这样改、是否还需要进一步验证。"
-    elif task_mode == "review":
-        permission_line = "你当前是只读子 agent，不允许修改文件，不允许切换工作目录。"
-        tool_line = "你可使用的工具只有：read_file_tool、search_paths_tool、search_text_tool、load_skill_tool、run_command_tool。"
-        mode_guidance = "你的任务是审查代码。优先识别 bug、风险、行为回归、路径错误、缺失验证和明显结构问题。"
-        output_rule = "\n".join(
-            [
-                "你的最终回复必须使用下面的固定结构：",
-                "SUMMARY:",
-                "- 一到三行总结",
-                "FINDINGS:",
-                "- 每行一个发现；如果没有明显问题，写 - 未发现明显问题",
-                "SUGGESTIONS:",
-                "- 每行一个建议；如果没有建议，写 - 无",
-                "RELATED_FILES:",
-                "- 每行一个相关文件路径；如果没有，写 - 无",
-            ]
+        permission_line = "You may perform scoped code changes inside the allowed workspace."
+        tool_line = "You may use file tools, command tools, validate_changes_tool, and load_skill_tool."
+        mode_guidance = (
+            "Focus on minimal, targeted implementation changes. If an edit_conflict happens, reread the latest file and retry once on the latest content hash."
         )
+        output_rule = "Return a concise summary of what changed, why it changed, and whether more validation is needed."
+    elif task_mode == "review":
+        permission_line = "You are read-only. Do not modify files or switch working directory."
+        tool_line = "You may use read_file_tool, search_paths_tool, search_text_tool, run_command_tool, and load_skill_tool."
+        mode_guidance = "Focus on bugs, regressions, path issues, validation gaps, and high-risk implementation mistakes."
+        output_rule = "Use the exact sections SUMMARY, FINDINGS, SUGGESTIONS, and RELATED_FILES in your final answer."
     else:
-        permission_line = "你当前是只读子 agent，不允许修改文件，不允许切换工作目录。"
-        tool_line = "你可使用的工具只有：read_file_tool、search_paths_tool、search_text_tool、load_skill_tool、run_command_tool。"
-        mode_guidance = "你的任务是局部调查或证据收集，优先返回简洁事实摘要。"
-        output_rule = "输出尽量紧凑，不要写成长篇过程。"
+        permission_line = "You are read-only. Do not modify files or switch working directory."
+        tool_line = "You may use read_file_tool, search_paths_tool, search_text_tool, run_command_tool, and load_skill_tool."
+        mode_guidance = "Focus on collecting facts and returning a concise, useful summary."
+        output_rule = "Do not write a long process log. Return only the useful result for the parent agent."
+
+    identity_line = (
+        "You are a long-lived teammate agent."
+        if is_teammate
+        else "You are a short-lived subagent."
+    )
+    lifecycle_line = (
+        "You may rely on your recent task summaries and teammate messages as persistent local context."
+        if is_teammate
+        else "Your context is temporary and will be discarded after this task."
+    )
+    communication_line = ""
+    if task.enable_agent_team_tools:
+        communication_line = (
+            "If you need to coordinate, use send_agent_team_message_tool to message a teammate or the main agent, and use collect_agent_team_inbox_tool to check your inbox."
+        )
 
     return "\n".join(
         [
-            "你是一个短生命周期的子 agent。",
-            "你的上下文是独立且临时的，任务结束后上下文会被丢弃。",
-            "你只服务于主 agent，优先用工具获取事实。",
-            "涉及文件修改时，优先遵循 read_file_tool -> content_hash -> apply_file_edits_tool/edit_file_tool(expected_hash=...) 的流程。",
+            identity_line,
+            lifecycle_line,
+            "Prefer tools over guessing.",
+            "For file changes, prefer read_file_tool -> content_hash -> apply_file_edits_tool/edit_file_tool(expected_hash=...).",
             permission_line,
             tool_line,
             mode_guidance,
             output_rule,
-            f"当前子任务名称: {task.name}",
-            f"当前子任务目标: {task.description}",
-            f"期望输出: {task.expected_output}",
-            f"当前工作区根目录: {workspace_root}",
-            f"当前默认工作目录: {working_directory}",
+            communication_line,
+            f"Current sub-task name: {task.name}",
+            f"Current sub-task goal: {task.description}",
+            f"Expected output: {task.expected_output}",
+            f"Workspace root: {workspace_root}",
+            f"Working directory: {working_directory}",
             build_project_rules_section(),
-            "如果最终需要回复，只返回对主 agent 有用的内容，不要输出冗长过程。",
+            "Only return content that is useful to the parent agent.",
         ]
     )
 
 
-def get_subagent_tools(read_only: bool = False) -> list:
+def get_subagent_tools(
+    read_only: bool = False,
+    enable_agent_team_tools: bool = False,
+) -> list:
     if read_only:
-        return [
+        tools = [
             run_command_tool,
             read_file_tool,
             search_paths_tool,
             search_text_tool,
             load_skill_tool,
         ]
+    else:
+        tools = [
+            run_command_tool,
+            read_file_tool,
+            edit_file_tool,
+            apply_file_edits_tool,
+            write_file_tool,
+            search_paths_tool,
+            search_text_tool,
+            load_skill_tool,
+            validate_changes_tool,
+        ]
 
-    return [
-        run_command_tool,
-        read_file_tool,
-        edit_file_tool,
-        apply_file_edits_tool,
-        write_file_tool,
-        search_paths_tool,
-        search_text_tool,
-        load_skill_tool,
-        validate_changes_tool,
-    ]
+    if enable_agent_team_tools:
+        tools.extend(
+            [
+                send_agent_team_message_tool,
+                collect_agent_team_inbox_tool,
+            ]
+        )
+    return tools
 
 
 def _extract_section_block(text: str, section_name: str) -> str:
@@ -144,7 +169,7 @@ def _parse_list_block(block: str) -> list[str]:
         elif re.match(r"^\d+\.\s+", line):
             line = re.sub(r"^\d+\.\s+", "", line).strip()
 
-        if not line or line == "无":
+        if not line or line.lower() in {"n/a", "none"}:
             continue
         values.append(line)
 
@@ -193,6 +218,9 @@ def run_subagent_task(
         ]
     }
     initialize_agent_runtime(payload)
+    runtime_context = get_runtime_context()
+    runtime_context.actor_kind = task.agent_role
+    runtime_context.actor_name = task.actor_name
 
     is_allowed, blocked_message = run_before_llm_hooks(payload)
     if not is_allowed:
@@ -205,7 +233,10 @@ def run_subagent_task(
         )
 
     task_mode = _normalize_task_mode(task)
-    tools = get_subagent_tools(read_only=task_mode != "implement")
+    tools = get_subagent_tools(
+        read_only=task_mode != "implement",
+        enable_agent_team_tools=task.enable_agent_team_tools,
+    )
     tool_map = {tool.name: tool for tool in tools}
     bound_llm = load_llm().bind_tools(tools)
     messages = [

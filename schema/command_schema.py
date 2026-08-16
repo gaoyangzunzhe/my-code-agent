@@ -12,8 +12,8 @@ class RunCommandInputSchema(BaseModel):
     timeout_seconds: int = Field(
         default=10,
         ge=1,
-        le=60,
-        description="命令超时时间，单位秒。",
+        le=1800,
+        description="命令超时时间，单位秒。后台任务建议放宽到 1800 秒。",
     )
     run_in_background: bool = Field(
         default=False,

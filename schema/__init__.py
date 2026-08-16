@@ -1,3 +1,15 @@
+from schema.agent_team_schema import (
+    AgentTeammateConfigSchema,
+    CollectAgentTeamEventsInputSchema,
+    StartAgentTeamInputSchema,
+)
+from schema.agent_team_extra_schema import (
+    AckAgentTeamEventsInputSchema,
+    AgentTeamTaskDraftSchema,
+    CollectAgentTeamInboxInputSchema,
+    CreateTasksAndStartAgentTeamInputSchema,
+    SendAgentTeamMessageInputSchema,
+)
 from schema.command_schema import RunCommandInputSchema
 from schema.file_schema import (
     ApplyFileEditsInputSchema,
@@ -18,6 +30,14 @@ from schema.validation_schema import ValidateChangesInputSchema
 
 __all__ = [
     "RunCommandInputSchema",
+    "AgentTeammateConfigSchema",
+    "AgentTeamTaskDraftSchema",
+    "AckAgentTeamEventsInputSchema",
+    "StartAgentTeamInputSchema",
+    "CollectAgentTeamEventsInputSchema",
+    "SendAgentTeamMessageInputSchema",
+    "CollectAgentTeamInboxInputSchema",
+    "CreateTasksAndStartAgentTeamInputSchema",
     "ReadFileInputSchema",
     "EditFileInputSchema",
     "WriteFileInputSchema",

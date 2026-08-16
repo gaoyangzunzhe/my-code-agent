@@ -6,7 +6,7 @@ import threading
 from typing import Any
 from xml.sax.saxutils import escape
 
-from langchain_core.messages import HumanMessage, ToolMessage
+from utils.messages import HumanMessage, ToolMessage
 
 from tools.command_tools import run_command_tool
 from utils.agent_runtime import execute_tool_output

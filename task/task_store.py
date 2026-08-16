@@ -135,10 +135,114 @@ def get_task(task_id: int) -> TaskSchema:
     return _row_to_task(row)
 
 
+def _load_task_row_with_connection(
+    connection: sqlite3.Connection,
+    task_id: int,
+) -> sqlite3.Row | None:
+    connection.row_factory = sqlite3.Row
+    return connection.execute(
+        f"""
+        SELECT id, subject, description, status, owner, blocked_by
+        FROM {TASK_TABLE_NAME}
+        WHERE id = ?
+        """,
+        (task_id,),
+    ).fetchone()
+
+
+def _list_pending_task_rows_with_connection(
+    connection: sqlite3.Connection,
+) -> list[sqlite3.Row]:
+    connection.row_factory = sqlite3.Row
+    return connection.execute(
+        f"""
+        SELECT id, subject, description, status, owner, blocked_by
+        FROM {TASK_TABLE_NAME}
+        WHERE status = 'pending'
+        ORDER BY id ASC
+        """
+    ).fetchall()
+
+
+def _can_execute_task_row_with_connection(
+    connection: sqlite3.Connection,
+    task_row: sqlite3.Row,
+) -> bool:
+    blocked_by = json.loads(str(task_row["blocked_by"]))
+    if not blocked_by:
+        return True
+
+    for dependency_id in blocked_by:
+        dependency_row = _load_task_row_with_connection(connection, int(dependency_id))
+        if dependency_row is None:
+            return False
+        if str(dependency_row["status"]) != "complete":
+            return False
+
+    return True
+
+
 def claim_task(task_id: int, owner: str = "agent") -> TaskSchema:
+    ensure_task_database()
+    with sqlite3.connect(get_task_database_path()) as connection:
+        cursor = connection.execute(
+            f"""
+            UPDATE {TASK_TABLE_NAME}
+            SET status = ?, owner = ?
+            WHERE id = ? AND status = 'pending'
+            """,
+            ("in_progress", owner, task_id),
+        )
+        connection.commit()
+        if cursor.rowcount != 1:
+            raise ValueError("task_not_claimable")
+
+    return get_task(task_id)
+
+
+def claim_next_available_task(
+    owner: str,
+    excluded_task_ids: list[int] | None = None,
+) -> TaskSchema | None:
+    ensure_task_database()
+    excluded_ids = set(excluded_task_ids or [])
+
+    with sqlite3.connect(get_task_database_path()) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        pending_rows = _list_pending_task_rows_with_connection(connection)
+
+        for pending_row in pending_rows:
+            task_id = int(pending_row["id"])
+            if task_id in excluded_ids:
+                continue
+            if not _can_execute_task_row_with_connection(connection, pending_row):
+                continue
+
+            cursor = connection.execute(
+                f"""
+                UPDATE {TASK_TABLE_NAME}
+                SET status = ?, owner = ?
+                WHERE id = ? AND status = 'pending'
+                """,
+                ("in_progress", owner, task_id),
+            )
+            if cursor.rowcount != 1:
+                continue
+
+            connection.commit()
+            claimed_row = _load_task_row_with_connection(connection, task_id)
+            if claimed_row is None:
+                return None
+            return _row_to_task(claimed_row)
+
+        connection.commit()
+    return None
+
+
+def release_task(task_id: int) -> TaskSchema:
     task = get_task(task_id)
-    if task.status != "pending":
-        raise ValueError("task_not_claimable")
+    if task.status != "in_progress":
+        raise ValueError("task_not_releasable")
 
     ensure_task_database()
     with sqlite3.connect(get_task_database_path()) as connection:
@@ -148,7 +252,7 @@ def claim_task(task_id: int, owner: str = "agent") -> TaskSchema:
             SET status = ?, owner = ?
             WHERE id = ?
             """,
-            ("in_progress", owner, task_id),
+            ("pending", None, task_id),
         )
         connection.commit()
 

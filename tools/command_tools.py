@@ -5,7 +5,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from langchain_core.tools import tool
+from utils.tool import tool
 
 from protocol.tool_protocol import build_tool_payload
 from schema.command_schema import RunCommandInputSchema, RunCommandResponseSchema
@@ -13,6 +13,7 @@ from utils.cecurity import get_working_directory, get_workspace_root
 
 
 DEFAULT_COMMAND_TIMEOUT_SECONDS = 10
+BACKGROUND_COMMAND_TIMEOUT_SECONDS = 1800
 MAX_COMMAND_OUTPUT_CHARS = 8_000
 IGNORED_PATH_PARTS = {".git", ".venv", "__pycache__"}
 
@@ -103,6 +104,11 @@ def run_command(
     workspace_root = get_workspace_root()
     working_directory = get_working_directory()
     before_snapshot = _collect_workspace_snapshot(workspace_root)
+
+    # 后台任务本来就是给慢命令用的，如果调用方没显式给长超时，
+    # 就自动放宽到后台超时，避免 "丢后台后仍然 10 秒超时" 的假后台。
+    if run_in_background and timeout_seconds <= DEFAULT_COMMAND_TIMEOUT_SECONDS:
+        timeout_seconds = BACKGROUND_COMMAND_TIMEOUT_SECONDS
 
     try:
         completed = subprocess.run(

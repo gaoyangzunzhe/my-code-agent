@@ -9,8 +9,7 @@ description = "A local CLI code agent with tools, tasks, skills, subagents, and 
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "langchain-core",
-    "langchain-openai",
+    "openai",
     "pydantic>=2,<3",
     "prompt-toolkit>=3,<4",
     "python-dotenv",
@@ -21,3 +20,20 @@ my-code-agent = "agent_loop:main"
 
 [tool.setuptools]
 py-modules = ["agent_loop"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = [
+    "agent_team",
+    "background_task",
+    "context_compact",
+    "editing",
+    "hooks",
+    "memory",
+    "protocol",
+    "schema",
+    "subagent",
+    "task",
+    "tools",
+    "utils",
+]

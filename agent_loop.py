@@ -2,8 +2,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from langchain_core.messages import HumanMessage
+from utils.messages import BaseMessage, HumanMessage
 
+from agent_team import (
+    build_agent_team_notification_message,
+    collect_agent_team_main_updates,
+)
 from background_task import (
     build_background_notification_message,
     build_background_placeholder_tool_message,
@@ -37,6 +41,50 @@ from utils.stream import stream_llm_response
 
 MAX_AGENT_STEPS = 100
 
+# 单轮内消息数量超过该值时，每一步先做一次轻量压缩，
+# 防止一次长任务（最多 100 步）把上下文窗口打爆。
+IN_TURN_MESSAGE_COMPACT_THRESHOLD = 40
+
+
+def _apply_in_turn_compact(
+    messages: list[BaseMessage],
+    compact_name: str,
+    compact_func: Any,
+) -> list[BaseMessage]:
+    serialized = [serialize_message(message) for message in messages]
+    compacted_payload = compact_func({"messages": serialized})
+    compacted_serialized = compacted_payload.get("messages", [])
+    if compacted_serialized == serialized:
+        return messages
+    print_color_prefix("agent> ", "cyan", f"已执行轮内上下文压缩: {compact_name}")
+    return normalize_messages({"messages": compacted_serialized})
+
+
+def _compact_in_turn_messages(messages: list[BaseMessage]) -> list[BaseMessage]:
+    if len(messages) < IN_TURN_MESSAGE_COMPACT_THRESHOLD:
+        return messages
+
+    messages = _apply_in_turn_compact(messages, "snip_compact", snip_compact)
+    messages = _apply_in_turn_compact(messages, "micro_compact", micro_compact)
+    messages = _apply_in_turn_compact(
+        messages, "compact_last_tool_batch", compact_last_tool_batch
+    )
+    return messages
+
+
+def _append_runtime_notifications(messages: list[BaseMessage]) -> None:
+    background_notifications = collect_completed_background_tasks()
+    background_message = build_background_notification_message(
+        background_notifications
+    )
+    if background_message is not None:
+        messages.append(background_message)
+
+    team_updates = collect_agent_team_main_updates()
+    team_message = build_agent_team_notification_message(team_updates)
+    if team_message is not None:
+        messages.append(team_message)
+
 
 def agent_loop(payload: dict[str, Any]) -> dict[str, Any]:
     reset_runtime_context()
@@ -66,10 +114,8 @@ def agent_loop(payload: dict[str, Any]) -> dict[str, Any]:
     messages = ensure_system_message(normalize_messages(payload))
 
     for step in range(1, MAX_AGENT_STEPS + 1):
-        notifications = collect_completed_background_tasks()
-        notification_message = build_background_notification_message(notifications)
-        if notification_message is not None:
-            messages.append(notification_message)
+        messages = _compact_in_turn_messages(messages)
+        _append_runtime_notifications(messages)
 
         response = stream_llm_response(bound_llm, messages)
         messages.append(response)
@@ -101,10 +147,7 @@ def agent_loop(payload: dict[str, Any]) -> dict[str, Any]:
             else:
                 messages.append(execute_tool_call(tool_call, tool_map))
 
-        notifications = collect_completed_background_tasks()
-        notification_message = build_background_notification_message(notifications)
-        if notification_message is not None:
-            messages.append(notification_message)
+        _append_runtime_notifications(messages)
 
     result = {
         "ok": False,

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from langchain_core.tools import tool
+from utils.tool import tool
 from pydantic import BaseModel, Field
 
 from protocol.tool_protocol import build_tool_error, build_tool_success

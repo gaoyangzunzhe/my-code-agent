@@ -18,6 +18,8 @@ class ValidationState:
 class RuntimeContext:
     workspace_root: Path | None = None
     working_directory: Path | None = None
+    actor_kind: str = "main"
+    actor_name: str | None = None
     dangerous_retry_target: str | None = None
     dangerous_retry_count: int = 0
     validation_state: ValidationState = field(default_factory=ValidationState)
@@ -33,10 +35,14 @@ def create_runtime_context(
     *,
     workspace_root: Path | None = None,
     working_directory: Path | None = None,
+    actor_kind: str = "main",
+    actor_name: str | None = None,
 ) -> RuntimeContext:
     return RuntimeContext(
         workspace_root=workspace_root,
         working_directory=working_directory,
+        actor_kind=actor_kind,
+        actor_name=actor_name,
         validation_state=ValidationState(),
     )
 
@@ -67,6 +73,8 @@ def clone_runtime_context(
     return RuntimeContext(
         workspace_root=source_context.workspace_root,
         working_directory=source_context.working_directory,
+        actor_kind=source_context.actor_kind,
+        actor_name=source_context.actor_name,
         dangerous_retry_target=source_context.dangerous_retry_target,
         dangerous_retry_count=source_context.dangerous_retry_count,
         validation_state=ValidationState(

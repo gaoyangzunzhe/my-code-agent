@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from langchain_core.messages import HumanMessage, SystemMessage
+from utils.messages import HumanMessage, SystemMessage
 
 from schema.memory_schema import (
     MemoryConsolidationBatchSchema,

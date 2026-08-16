@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from langchain_core.tools import tool
+from utils.tool import tool
 
 from memory import query_memory_entries, write_memory
 from schema.memory_schema import LoadMemoryInputSchema, WriteMemoryInputSchema

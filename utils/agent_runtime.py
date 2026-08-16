@@ -4,7 +4,7 @@ import json
 from typing import Any
 
 from hooks import run_after_tool_hooks, run_before_tool_hooks
-from langchain_core.messages import ToolMessage
+from utils.messages import ToolMessage
 
 from utils.cecurity import format_display_path
 from utils.cli_style import print_color_prefix

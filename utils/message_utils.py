@@ -4,7 +4,7 @@ import os
 import platform
 from typing import Any
 
-from langchain_core.messages import (
+from utils.messages import (
     AIMessage,
     BaseMessage,
     HumanMessage,
@@ -122,6 +122,13 @@ def build_system() -> str:
             "",
             build_memory_prompt_section(),
             "",
+            "Agent team 协作建议:",
+            "- 如果一个任务可以拆成多个彼此独立的 task，并且希望长期 teammate 并发推进，优先使用 `create_tasks_and_start_agent_team_tool` 一次性创建任务并启动 team。",
+            "- 如果 team 已经在运行，也可以先用 task 工具创建任务，再用 `start_agent_team_tool` 启动 teammate 协作。",
+            "- teammate 发给主 agent 的更新会自动注入上下文；主 agent 收到后应继续根据这些 updates 推进主流程，而不是停留在等待态。",
+            "- 自动注入的 teammate updates 带有 event_ids；在你已经吸收并处理这些更新后，调用 `ack_agent_team_events_tool` 确认，避免事件一直停留在待处理状态。",
+            "- 如果需要补充协作信息，可使用 `send_agent_team_message_tool` 给某个 teammate 或 `main` 留言。",
+            "",
             "任务规划建议:",
             "- 多步骤复杂任务优先使用 task 工具创建任务、认领任务、完成任务，并根据依赖推进。",
             "- 只需要某个局部调查、调用链分析、局部读写后摘要结果时，优先考虑 `spawn_subagent_tool`。",
@@ -149,7 +156,19 @@ def normalize_messages(payload: dict[str, Any]) -> list[BaseMessage]:
             if role == "system":
                 messages.append(SystemMessage(content=content))
             elif role == "assistant":
-                messages.append(AIMessage(content=content))
+                tool_calls = item.get("tool_calls")
+                if tool_calls:
+                    messages.append(AIMessage(content=content, tool_calls=tool_calls))
+                else:
+                    messages.append(AIMessage(content=content))
+            elif role == "tool":
+                messages.append(
+                    ToolMessage(
+                        content=content,
+                        tool_call_id=str(item.get("tool_call_id", "")),
+                        name=item.get("name"),
+                    )
+                )
             else:
                 messages.append(HumanMessage(content=content))
         return messages

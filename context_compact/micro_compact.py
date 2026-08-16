@@ -2,8 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-
-TOOL_CALL_COUNT_THRESHOLD = 4
+TOOL_CALL_COUNT_THRESHOLD = 10
 RECENT_TOOL_RESULT_COUNT = 3
 TOOL_RESULT_MAX_CHARS = 120
 COMPACTED_TOOL_RESULT_TEXT = "Earlier tool result compacted. Re-run if needed."
@@ -20,7 +19,9 @@ def count_tool_call_info(messages: list[dict[str, Any]]) -> int:
     return tool_call_count
 
 
-def micro_compact(payload: dict[str, Any], threshold: int = TOOL_CALL_COUNT_THRESHOLD) -> dict[str, Any]:
+def micro_compact(
+    payload: dict[str, Any], threshold: int = TOOL_CALL_COUNT_THRESHOLD
+) -> dict[str, Any]:
     messages = payload.get("messages")
     if not isinstance(messages, list):
         return payload

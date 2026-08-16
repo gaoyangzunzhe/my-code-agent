@@ -4,8 +4,7 @@ import sys
 from collections.abc import Iterable
 from typing import Any
 
-from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
-from langchain_core.messages.utils import message_chunk_to_message
+from utils.messages import AIMessage, AIMessageChunk, BaseMessage, message_chunk_to_message
 
 
 def _iter_text_parts(content: Any) -> Iterable[str]:
