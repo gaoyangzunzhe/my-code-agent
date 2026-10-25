@@ -58,7 +58,7 @@
 ```mermaid
 flowchart TB
   subgraph entry_layer["入口 / 交互层"]
-    cli["agent_loop.py<br/>CLI REPL / agent_loop"]
+    cli["cli/<br/>终端前端：REPL / 事件渲染 / 确认"]
   end
 
   subgraph harness_layer["Harness 核心层（utils/）"]
@@ -211,36 +211,21 @@ Task 使用 SQLite 持久化保存，当前支持：
 ## 项目结构
 
 ```text
-agent_loop.py              agent 主循环与 CLI 入口
-pyproject.toml
-README.md
-LICENSE
-.gitignore
-.env_example
-setup_windows.bat
-install_windows_path.bat
-uninstall_windows_path.bat
-tools/                     工具实现（基于自研 @tool 装饰器）
-utils/                     自研 harness：消息、工具、LLM 客户端、流式聚合
-  messages.py              自研消息类型 + chunk 合并 + 线格式转换
-  tool.py                  自研 @tool 装饰器 + Tool 包装类
-  llm.py                   openai SDK 直连的 LLM 客户端
-  stream.py                流式输出与聚合
-  message_utils.py         系统提示词、消息序列化/反序列化
-agent_team/               agent 团队协作
-subagent/                  子 agent
-task/                      task 系统（SQLite 持久化）
-background_task/           后台任务
-context_compact/           上下文压缩
-memory/                    长期记忆（.memory/*.md）
-editing/                   文件编辑服务
-protocol/                  工具响应协议
-schema/                    pydantic 输入/输出模型
-hooks/                     钩子（工具前后、LLM 前后、退出等）
-skills/                    skill 定义
-database/                  数据库
-prompt/                    提示词资源
+harness/                   自研 agent 核心包（可嵌入，不依赖终端）
+  agent/                   agent 组装：主 agent、subagent、agent team、prompt
+  runtime/                 执行：主循环、工具派发、运行上下文、后台任务、流式聚合
+  models/                  OpenAI 兼容模型客户端
+  protocol/                消息、事件、运行结果等稳定契约
+  tools/                   暴露给模型的工具（subagent/team 工具经服务注入）
+  skills/                  skill 加载服务与内置 skill（builtins/）
+  context/                 三层上下文压缩
+  hooks/ security/ memory/ tasks/ editing/ schema/ config/ resources/
+cli/                       终端前端：REPL、事件渲染、y/n 确认
+tests/                     公共 API 冒烟与行为测试
+pyproject.toml             打包配置；入口 my-code-agent = cli.app:main
 ```
+
+架构细节与嵌入用法见 `.claude/architecture/2026-10-26-current-code-structure-after-harness-refactor.md`。
 
 ## 运行要求
 

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "my-code-agent"
 version = "0.1.0"
-description = "A local CLI code agent with tools, tasks, skills, subagents, and workspace-aware execution."
+description = "A local code agent with a self-built harness, tools, tasks, skills, subagents, and workspace-aware execution."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -16,24 +16,12 @@ dependencies = [
 ]
 
 [project.scripts]
-my-code-agent = "agent_loop:main"
-
-[tool.setuptools]
-py-modules = ["agent_loop"]
+my-code-agent = "cli.app:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = [
-    "agent_team",
-    "background_task",
-    "context_compact",
-    "editing",
-    "hooks",
-    "memory",
-    "protocol",
-    "schema",
-    "subagent",
-    "task",
-    "tools",
-    "utils",
-]
+include = ["harness*", "cli*"]
+
+[tool.setuptools.package-data]
+"harness.resources.prompts" = ["*.txt"]
+"harness.skills.builtins" = ["*/SKILL.md"]

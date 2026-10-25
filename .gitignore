@@ -24,6 +24,10 @@ dist/
 .idea/
 .agents/
 
+# Claude Code 项目协作文档与本地约定
+.claude/
+claude.md
+
 # 操作系统生成文件
 .DS_Store
 Thumbs.db
